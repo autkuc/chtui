@@ -12,7 +12,7 @@ Those on Fedora (and adjacent) can use my Copr repo to install the compiled bina
 dnf install dnf-plugins-core
 
 dnf copr enable autkuc/unpatched
-dnf install prgm
+dnf install chtui
 ```
 
 ## Build
