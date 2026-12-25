@@ -1,0 +1,234 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        type: string
+      title:
+        description: "Release title (defaults to 'chtui <tag>')"
+        required: false
+        default: ""
+        type: string
+      notes:
+        description: "Custom release description / notes"
+        required: false
+        default: ""
+        type: string
+      generate_notes:
+        description: "Include GitHub auto-generated release notes"
+        required: false
+        default: true
+        type: boolean
+      draft:
+        description: "Publish as draft release"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "Mark as prerelease"
+        required: false
+        default: false
+        type: boolean
+      verify_version:
+        description: "Verify binary --version matches tag"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-22.04
+    outputs:
+      should_release: ${{ steps.meta.outputs.should_release }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      title: ${{ steps.meta.outputs.title }}
+      draft: ${{ steps.meta.outputs.draft }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      generate_notes: ${{ steps.meta.outputs.generate_notes }}
+      verify_version: ${{ steps.meta.outputs.verify_version }}
+    steps:
+      - name: Resolve release parameters
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_GENERATE_NOTES: ${{ inputs.generate_notes }}
+          INPUT_VERIFY_VERSION: ${{ inputs.verify_version }}
+        run: |
+          set -euo pipefail
+          should_release="false"
+          version=""
+          tag=""
+          title=""
+          draft="false"
+          prerelease="false"
+          generate_notes="true"
+          verify_version="true"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            should_release="true"
+            tag="$INPUT_TAG"
+            version="${tag#v}"
+            if [ -z "$tag" ]; then
+              echo "::error::Release tag cannot be empty"
+              exit 1
+            fi
+            title="${INPUT_TITLE:-chtui $tag}"
+            draft="$INPUT_DRAFT"
+            prerelease="$INPUT_PRERELEASE"
+            generate_notes="$INPUT_GENERATE_NOTES"
+            verify_version="$INPUT_VERIFY_VERSION"
+            if [[ "$version" == *-* ]]; then
+              prerelease="true"
+            fi
+          fi
+
+          {
+            echo "should_release=$should_release"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "title=$title"
+            echo "draft=$draft"
+            echo "prerelease=$prerelease"
+            echo "generate_notes=$generate_notes"
+            echo "verify_version=$verify_version"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x86_64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure and build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          ./build/chtui --version
+          ./build/chtui --help
+          set +e
+          ./build/chtui >/dev/null 2>&1
+          test $? -eq 2
+          ./build/chtui /tmp/chtui_nonexistent_ci_check >/dev/null 2>&1
+          test $? -eq 1
+          set -e
+
+      - name: Verify version matches release tag
+        if: needs.resolve.outputs.should_release == 'true' && needs.resolve.outputs.verify_version == 'true'
+        env:
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          actual="$(./build/chtui --version | head -n 1)"
+          expected="chtui $EXPECTED_VERSION"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Version mismatch: binary reports '$actual', expected '$expected'"
+            exit 1
+          fi
+
+      - name: Package release archive
+        if: needs.resolve.outputs.should_release == 'true'
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          strip build/chtui
+          pkg="chtui-${VERSION}-${TARGET}"
+          mkdir -p "dist/${pkg}"
+          cp build/chtui LICENSE README.md "dist/${pkg}/"
+          tar -C dist -czf "dist/${pkg}.tar.gz" "${pkg}"
+
+      - name: Upload release artifact
+        if: needs.resolve.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chtui-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    needs: [resolve, build]
+    if: needs.resolve.outputs.should_release == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: release-assets
+        run: sha256sum *.tar.gz > SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          TITLE: ${{ needs.resolve.outputs.title }}
+          NOTES: ${{ inputs.notes }}
+          GENERATE_NOTES: ${{ needs.resolve.outputs.generate_notes }}
+          DRAFT: ${{ needs.resolve.outputs.draft }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(
+            "$TAG"
+            release-assets/*.tar.gz
+            release-assets/SHA256SUMS
+            --title "$TITLE"
+            --target "${GITHUB_SHA}"
+          )
+          if [ -n "$NOTES" ]; then
+            args+=(--notes "$NOTES")
+          elif [ "$GENERATE_NOTES" != "true" ]; then
+            args+=(--notes "")
+          fi
+          if [ "$GENERATE_NOTES" = "true" ]; then
+            args+=(--generate-notes)
+          fi
+          if [ "$DRAFT" = "true" ]; then
+            args+=(--draft)
+          fi
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${args[@]}"

@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(chtui LANGUAGES CXX)
+project(chtui VERSION 1.0.0 LANGUAGES CXX)
+
+include(GNUInstallDirs)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,4 +29,6 @@ add_executable(chtui
 )
 
 target_link_libraries(chtui PRIVATE ftxui::ftxui)
+target_compile_definitions(chtui PRIVATE CHTUI_VERSION="${PROJECT_VERSION}")
 target_compile_options(chtui PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS chtui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

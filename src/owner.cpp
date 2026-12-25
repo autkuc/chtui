@@ -39,10 +39,10 @@ void finalize_entries(std::vector<IdEntry>& entries,
 }
 
 bool is_owner_flag(const std::string& tok) {
-  return tok == "-v" || tok == "-c" || tok == "-f" || tok == "-R" ||
-         tok == "-h" || tok == "--verbose" || tok == "--changes" ||
+  return tok == "-v" || tok == "-c" || tok == "-f" ||
+         tok == "--verbose" || tok == "--changes" ||
          tok == "--silent" || tok == "--quiet" || tok == "--dereference" ||
-         tok == "--no-dereference" || tok == "--";
+         tok == "--";
 }
 
 template <typename IdT>
@@ -120,7 +120,16 @@ bool parse_ownership_command(const std::string& cmd,
   }
   bool chgrp_mode = tokens[0] == "chgrp";
   std::size_t idx = (chgrp_mode || tokens[0] == "chown") ? 1 : 0;
-  while (idx < tokens.size() && is_owner_flag(tokens[idx])) {
+  while (idx < tokens.size()) {
+    if (tokens[idx] == "-R" || tokens[idx] == "--recursive") {
+      err = "recursive (-R) is not supported";
+      return false;
+    }
+    if (tokens[idx] == "-h" || tokens[idx] == "--no-dereference") {
+      err = "no-dereference (-h) is not supported";
+      return false;
+    }
+    if (!is_owner_flag(tokens[idx])) break;
     if (tokens[idx++] == "--") break;
   }
   if (idx >= tokens.size()) {

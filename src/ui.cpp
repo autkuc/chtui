@@ -145,6 +145,29 @@ std::string trim_ws(const std::string& s) {
   return s.substr(b, e - b);
 }
 
+std::string quote_path(const std::string& p) {
+  bool need = false;
+  for (char c : p) {
+    if (std::isspace(static_cast<unsigned char>(c)) || c == '\'' || c == '"') {
+      need = true;
+      break;
+    }
+  }
+  if (!need) return p;
+  if (p.find('\'') == std::string::npos) return "'" + p + "'";
+  if (p.find('"') == std::string::npos) return "\"" + p + "\"";
+  std::string out;
+  for (char c : p) {
+    if (c == '\'') out += "\"'\"";
+    else {
+      out.push_back('\'');
+      out.push_back(c);
+      out.push_back('\'');
+    }
+  }
+  return out;
+}
+
 }
 
 void run_ui(const TargetInfo& initial_target) {
@@ -204,17 +227,19 @@ void run_ui(const TargetInfo& initial_target) {
     bool mode_chg = mode != target.initial_mode;
     bool owner_chg = users.enabled && uid != target.initial_uid;
     bool group_chg = groups.enabled && gid != target.initial_gid;
-    bool want_u = users.enabled && (owner_chg || (tab_idx == 1 && !group_chg));
-    bool want_g = groups.enabled && (group_chg || (tab_idx == 1 && !owner_chg));
 
-    if (want_u || want_g) {
-      if (!apply_owner(target.path, want_u ? uid : static_cast<uid_t>(-1),
-                       want_g ? gid : static_cast<gid_t>(-1), error_msg)) {
+    if (owner_chg || group_chg) {
+      if (!apply_owner(target.path,
+                       owner_chg ? uid : static_cast<uid_t>(-1),
+                       group_chg ? gid : static_cast<gid_t>(-1), error_msg)) {
         return;
       }
+      if (owner_chg) target.initial_uid = uid;
+      if (group_chg) target.initial_gid = gid;
     }
-    if (mode_chg || (tab_idx == 0 && !want_u && !want_g)) {
+    if (mode_chg) {
       if (!apply_mode(target.path, mode, error_msg)) return;
+      target.initial_mode = mode;
     }
     app.Exit();
   };
@@ -324,12 +349,13 @@ void run_ui(const TargetInfo& initial_target) {
     edit_orig_target = full_path(target.path);
     target_buf = edit_orig_target;
     target_cursor = static_cast<int>(target_buf.size());
+    std::string qpath = quote_path(target_buf);
     edit_orig_cmd =
-        tab_idx == 0 ? ("chmod " + format_octal(bits_to_mode(bits)) + " " + target_buf)
-                     : ownership_cmd(target_buf);
+        tab_idx == 0 ? ("chmod " + format_octal(bits_to_mode(bits)) + " " + qpath)
+                     : ownership_cmd(qpath);
     if (edit_orig_cmd.empty()) {
       edit_orig_cmd =
-          "chown " + cur_user().name + ":" + cur_group().name + " " + target_buf;
+          "chown " + cur_user().name + ":" + cur_group().name + " " + qpath;
     }
     preview_buf = edit_orig_cmd;
     preview_cursor = static_cast<int>(preview_buf.size());
@@ -491,6 +517,7 @@ void run_ui(const TargetInfo& initial_target) {
 
   auto ui = layout | CatchEvent([&](Event event) {
               if (editing) {
+                if (event.is_mouse()) return true;
                 if (event == Event::Return) {
                   commit_edit();
                   return true;
@@ -510,6 +537,7 @@ void run_ui(const TargetInfo& initial_target) {
                 return false;
               }
               if (searching) {
+                if (event.is_mouse()) return true;
                 if (event == Event::Return || event == Event::Escape) {
                   searching = false;
                   (search_group ? group_menu : owner_menu)->TakeFocus();

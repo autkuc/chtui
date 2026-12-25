@@ -132,7 +132,7 @@ bool parse_symbolic_mode(const std::string& tok,
 }
 
 bool is_chmod_flag(const std::string& tok) {
-  return tok == "-v" || tok == "-c" || tok == "-f" || tok == "-R" ||
+  return tok == "-v" || tok == "-c" || tok == "-f" ||
          tok == "--verbose" || tok == "--changes" || tok == "--silent" ||
          tok == "--quiet" || tok == "--";
 }
@@ -236,7 +236,12 @@ bool parse_chmod_command(const std::string& cmd,
     return false;
   }
   std::size_t idx = (tokens[0] == "chmod") ? 1 : 0;
-  while (idx < tokens.size() && is_chmod_flag(tokens[idx])) {
+  while (idx < tokens.size()) {
+    if (tokens[idx] == "-R" || tokens[idx] == "--recursive") {
+      err = "recursive (-R) is not supported";
+      return false;
+    }
+    if (!is_chmod_flag(tokens[idx])) break;
     if (tokens[idx++] == "--") break;
   }
   if (idx >= tokens.size()) {
