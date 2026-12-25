@@ -467,7 +467,7 @@ void run_ui(const TargetInfo& initial_target) {
                            : searching
                                  ? "type name/id  up/down: next/prev  enter/esc: done"
                                  : tab_idx == 1
-                                       ? "hjkl: move  1/2: tab  spc: toggle  s: find  i: edit  a: apply  q: quit"
+                                       ? "hjkl: move  enter: next  spc: toggle  s: find  i: edit  a: apply  q: quit"
                                        : "arrows/hjkl: move  1/2: tab  i: edit  a: apply  r: reset  q: quit") |
                       dim);
 
@@ -535,6 +535,22 @@ void run_ui(const TargetInfo& initial_target) {
                   groups.enabled = !groups.enabled;
                   error_msg.clear();
                   return true;
+                }
+              }
+              if (event == Event::Return) {
+                if (tab_toggle->Focused()) {
+                  tab_body->TakeFocus();
+                  return true;
+                }
+                if (tab_idx == 1) {
+                  if (owner_menu->Focused()) {
+                    (groups.enabled ? group_menu : actions_view)->TakeFocus();
+                    return true;
+                  }
+                  if (group_menu->Focused()) {
+                    actions_view->TakeFocus();
+                    return true;
+                  }
                 }
               }
               if (tab_idx == 1 && event == Event::Character('s')) {
